@@ -1,12 +1,12 @@
-// Evin durumu: deneme modu (sanal ev) veya MQTT ile gerçek ESP32.
+// Evin durumu: deneme modu (sanal ev) veya Bluetooth ile gerçek Arduino.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import mqtt from 'mqtt';
+import { evBaglantisi } from './baglanti';
+import { bluetooth } from './bluetooth';
 
 export const BOS_DURUM = {
   sicaklik: null,
   nem: null,
   islaklik: null,
-  pil: null,
   led: false,
   kapi: false,
   fan: false,
@@ -19,7 +19,7 @@ export const BOS_DURUM = {
 const ALARM_SURE = 30;
 const KAPI_SURE = 5;
 
-// ---- Sanal ev: ESP32 kodundaki kuralların aynısı ----
+// ---- Sanal ev: Arduino kodundaki kuralların aynısı ----
 export function sanalKomut(d, k) {
   const y = { ...d };
   let cevap = '';
@@ -74,24 +74,23 @@ export function sanalSaniye(d, rastgele = Math.random) {
   return fanKurali(y);
 }
 
-const SANAL_EV = { ...BOS_DURUM, sicaklik: 25.4, nem: 52, islaklik: 0, pil: 86 };
+const SANAL_EV = { ...BOS_DURUM, sicaklik: 25.4, nem: 52, islaklik: 0 };
 
 /**
- * baglanti: 'deneme' | 'baglaniyor' | 'sunucu-yok' | 'ev-kapali' | 'bagli'
+ * baglanti: 'deneme' | 'secilmedi' | 'baglaniyor' | 'bagli' | 'veri-yok' | 'kopuk' |
+ *           'izin-yok' | 'bluetooth-kapali' | 'bluetooth-yok'
  */
 export function useEv(ayar, mesajGoster) {
   const [durum, setDurum] = useState(BOS_DURUM);
   const [baglanti, setBaglanti] = useState('baglaniyor');
-  const [hata, setHata] = useState('');
-  const istemci = useRef(null);
+  const gercek = useRef(null);
   const sanal = useRef(SANAL_EV);
   const goster = useRef(mesajGoster);
   goster.current = mesajGoster;
 
-  const { deneme, sunucu, port, kullanici, sifre, evKodu } = ayar;
+  const { deneme, cihazAdres } = ayar;
 
   useEffect(() => {
-    setHata('');
     if (deneme) {
       sanal.current = SANAL_EV;
       setDurum(SANAL_EV);
@@ -104,63 +103,27 @@ export function useEv(ayar, mesajGoster) {
     }
 
     setDurum(BOS_DURUM);
-    setBaglanti('baglaniyor');
-    const kok = `akilliev/${evKodu}`;
-    const c = mqtt.connect({
-      protocol: 'wss',
-      hostname: sunucu,
-      host: sunucu,
-      port: Number(port),
-      path: '/mqtt',
-      username: kullanici || undefined,
-      password: sifre || undefined,
-      clientId: `app-${Math.random().toString(16).slice(2, 10)}`,
-      clean: true,
-      keepalive: 30,
-      connectTimeout: 10000,
-      reconnectPeriod: 3000,
-      timerVariant: 'native',
-      ...(ayar.testProtokol ? { protocol: ayar.testProtokol } : {}),
+    if (!cihazAdres) {
+      setBaglanti('secilmedi');
+      return;
+    }
+    const e = evBaglantisi({
+      bt: bluetooth,
+      adres: cihazAdres,
+      durumBildir: setDurum,
+      baglantiBildir: b => {
+        setBaglanti(b);
+        // Bağlantı yokken eski alarm ekranda ve titreşimde kalmasın
+        if (b !== 'bagli') setDurum(BOS_DURUM);
+      },
+      mesajBildir: m => goster.current(m),
     });
-    istemci.current = c;
-    let evAcik = false;
-    c.on('connect', () => {
-      setHata('');
-      setBaglanti(evAcik ? 'bagli' : 'ev-kapali');
-      c.subscribe([`${kok}/durum`, `${kok}/baglanti`, `${kok}/cevap`]);
-    });
-    c.on('message', (konu, veri) => {
-      const yazi = veri.toString();
-      if (konu.endsWith('/baglanti')) {
-        evAcik = yazi === '1';
-        setBaglanti(evAcik ? 'bagli' : 'ev-kapali');
-      } else if (konu.endsWith('/durum')) {
-        try {
-          setDurum({ ...BOS_DURUM, ...JSON.parse(yazi) });
-        } catch (e) {
-          // Bozuk mesaj: son bilinen durum ekranda kalır
-        }
-      } else if (konu.endsWith('/cevap')) goster.current(yazi);
-    });
-    c.on('error', e => {
-      setHata(
-        /not authorized|bad user/i.test(e.message)
-          ? 'Kullanıcı adı veya şifre yanlış'
-          : 'Sunucuya ulaşılamadı',
-      );
-      setBaglanti('sunucu-yok');
-    });
-    c.on('close', () => {
-      evAcik = false;
-      setBaglanti('sunucu-yok');
-    });
+    gercek.current = e;
     return () => {
-      istemci.current = null;
-      c.removeAllListeners();
-      c.on('error', () => {});
-      c.end(true);
+      gercek.current = null;
+      e.kapat();
     };
-  }, [deneme, sunucu, port, kullanici, sifre, evKodu, ayar.testProtokol]);
+  }, [deneme, cihazAdres]);
 
   const komut = useCallback(
     k => {
@@ -169,12 +132,10 @@ export function useEv(ayar, mesajGoster) {
         sanal.current = y;
         setDurum(y);
         if (cevap) goster.current(cevap);
-      } else if (istemci.current?.connected) {
-        istemci.current.publish(`akilliev/${evKodu}/komut`, k);
-      }
+      } else gercek.current?.komut(k);
     },
-    [deneme, evKodu],
+    [deneme],
   );
 
-  return { durum, baglanti, hata, komut, hazir: baglanti === 'deneme' || baglanti === 'bagli' };
+  return { durum, baglanti, komut, hazir: baglanti === 'deneme' || baglanti === 'bagli' };
 }

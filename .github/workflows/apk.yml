@@ -1,7 +1,7 @@
 name: APK
 on:
   push:
-    branches: [main]
+    branches: [arduino]
   workflow_dispatch:
 permissions:
   contents: write
@@ -29,5 +29,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk AkilliEv.apk
-          gh release create "v${{ github.run_number }}" AkilliEv.apk --title "Akıllı Ev ${{ github.run_number }}" --notes "AkilliEv.apk dosyasını telefona indirip kur."
+          cp android/app/build/outputs/apk/release/app-release.apk AkilliEvArduino.apk
+          gh release create "arduino-v${{ github.run_number }}" AkilliEvArduino.apk --target "${{ github.sha }}" --latest=false --title "Akıllı Ev Arduino ${{ github.run_number }}" --notes "Arduino + HC-05 sürümü. AkilliEvArduino.apk dosyasını telefona indirip kur."

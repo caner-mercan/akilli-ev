@@ -2,21 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const ANAHTAR = 'akilli-ev-ayar';
 
-function rastgeleKod() {
-  const h = 'abcdefghjkmnpqrstuvwxyz23456789';
-  let s = 'ev-';
-  for (let i = 0; i < 10; i++) s += h[Math.floor(Math.random() * h.length)];
-  return s;
-}
-
 export const varsayilan = () => ({
   deneme: true,
-  sunucu: 'broker.hivemq.com',
-  port: '8884',
-  kullanici: '',
-  sifre: '',
-  evKodu: rastgeleKod(),
-  kamera: '',
+  cihazAd: '',
+  cihazAdres: '',
   sehir: 'Bartın',
   enlem: 41.63,
   boylam: 32.34,
@@ -36,18 +25,6 @@ export async function ayarYaz(a) {
   try {
     await AsyncStorage.setItem(ANAHTAR, JSON.stringify(a));
   } catch (e) {}
-}
-
-// Kaydetmeden önce kontrol. Sorun yoksa '' döner.
-export function ayarHatasi(a) {
-  if (a.kamera && !/^https:\/\/\S+$/i.test(a.kamera)) return 'Kamera adresi https:// ile başlamalı';
-  if (a.deneme) return '';
-  if (!/^[a-z0-9.-]+\.[a-z]+$/i.test(a.sunucu) && a.sunucu !== 'localhost')
-    return 'Sunucu adresi yalnız ad olmalı, örnek: abc.s1.eu.hivemq.cloud';
-  if (!/^\d+$/.test(a.port) || +a.port < 1 || +a.port > 65535) return 'Port bir sayı olmalı (8884)';
-  if (!/^[A-Za-z0-9_-]{4,40}$/.test(a.evKodu))
-    return 'Ev kodu 4-40 karakter olmalı: İngilizce harf, rakam, - ve _';
-  return '';
 }
 
 export async function sehirBul(ad) {

@@ -23,11 +23,6 @@ export default function EvResmi({ durum }) {
       accessibilityLabel={`Ev: ışık ${durum.led ? 'açık' : 'kapalı'}, kapı ${
         durum.kapi ? 'açık' : 'kapalı'
       }, fan ${durum.fan ? 'çalışıyor' : 'duruyor'}`}>
-      <View style={s.panel}>
-        {[0, 1, 2].map(i => (
-          <View key={i} style={s.hucre} />
-        ))}
-      </View>
       <View style={s.cati} />
       <View style={s.govde}>
         <View style={[s.pencere, durum.led && s.isik]}>
@@ -54,11 +49,6 @@ export default function EvResmi({ durum }) {
 
 const s = StyleSheet.create({
   sahne: { alignItems: 'center', height: 196, justifyContent: 'flex-end' },
-  panel: {
-    position: 'absolute', top: 24, left: '50%', marginLeft: 22, width: 66, height: 26, zIndex: 2,
-    backgroundColor: '#1B2F6B', transform: [{ rotate: '29deg' }], flexDirection: 'row', padding: 2, gap: 2,
-  },
-  hucre: { flex: 1, backgroundColor: '#3E5FC0' },
   cati: {
     width: 0, height: 0, borderLeftWidth: 128, borderRightWidth: 128, borderBottomWidth: 70,
     borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: '#C8452F',

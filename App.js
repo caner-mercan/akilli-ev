@@ -4,18 +4,22 @@ import {
   Vibration, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView } from 'react-native-webview';
 import EvResmi from './src/EvResmi';
-import { ayarHatasi, ayarOku, ayarYaz, sehirBul, yagmurOlasiligi } from './src/ayar';
+import { ayarOku, ayarYaz, sehirBul, yagmurOlasiligi } from './src/ayar';
+import { bluetooth, izinIste } from './src/bluetooth';
 import { useEv } from './src/ev';
 import { R } from './src/tema';
 
 const BAGLANTI = {
   deneme: 'Deneme modu: sanal ev',
-  baglaniyor: 'Bağlanıyor…',
-  'sunucu-yok': 'Sunucuya bağlı değil, tekrar deneniyor',
-  'ev-kapali': 'Sunucuya bağlı, ev çevrimdışı',
+  secilmedi: 'HC-05 seçilmedi, Ayarlar’dan seç',
+  baglaniyor: 'HC-05’e bağlanıyor…',
   bagli: 'Eve bağlı',
+  'veri-yok': 'HC-05 bağlı ama Arduino’dan veri gelmiyor. TX/RX kablolarına bak',
+  kopuk: 'HC-05’e bağlanılamadı, tekrar deneniyor',
+  'izin-yok': 'Bluetooth izni yok, Ayarlar’dan izin ver',
+  'bluetooth-kapali': 'Telefonun Bluetooth’u kapalı',
+  'bluetooth-yok': 'Bu telefonda Bluetooth yok',
 };
 
 export default function App() {
@@ -80,7 +84,6 @@ function Ana({ ayar, setAyar }) {
       )}
       <View style={s.icerik}>
         {sekme === 'ev' && <EvEkrani ev={ev} ayar={ayar} yagmur={yagmur} />}
-        {sekme === 'kamera' && <Kamera adres={ayar.kamera} ayarlaraGit={() => setSekme('ayar')} />}
         {sekme === 'ayar' && (
           <Ayarlar
             ayar={ayar}
@@ -99,7 +102,7 @@ function Ana({ ayar, setAyar }) {
         </View>
       )}
       <View style={[s.sekmeler, { paddingBottom: bosluk.bottom }]}>
-        {[['ev', 'Ev'], ['kamera', 'Kamera'], ['ayar', 'Ayarlar']].map(([k, ad]) => (
+        {[['ev', 'Ev'], ['ayar', 'Ayarlar']].map(([k, ad]) => (
           <Pressable
             key={k} style={[s.sekme, sekme === k && s.sekmeSecili]} onPress={() => setSekme(k)}
             accessibilityRole="tab" accessibilityState={{ selected: sekme === k }}>
@@ -112,24 +115,24 @@ function Ana({ ayar, setAyar }) {
 }
 
 function EvEkrani({ ev, ayar, yagmur }) {
-  const { durum: d, komut, hazir, baglanti, hata } = ev;
+  const { durum: d, komut, hazir, baglanti } = ev;
   const y = (v, ek) => (v == null ? '–' : ek(v));
   return (
     <ScrollView contentContainerStyle={s.kaydir} style={{ backgroundColor: R.zemin }}>
       <View style={[s.sahne, d.caliyor && { backgroundColor: R.alarm }]}>
         <Text style={[s.baslik, d.caliyor && s.beyaz]}>Akıllı Ev</Text>
-        <Text style={[s.baglanti, d.caliyor && s.beyaz]}>{hata || BAGLANTI[baglanti]}</Text>
+        <Text style={[s.baglanti, d.caliyor && s.beyaz]}>{BAGLANTI[baglanti]}</Text>
         <EvResmi durum={d} />
       </View>
 
       <View style={s.olcumler}>
         <Olcum ad="Sıcaklık" deger={y(d.sicaklik, v => `${v.toFixed(1)}°`)} />
         <Olcum ad="Nem" deger={y(d.nem, v => `%${v}`)} />
-        <Olcum ad="Pil" deger={y(d.pil, v => `%${v}`)} />
+        <Olcum ad="Islaklık" deger={y(d.islaklik, v => `%${v}`)} />
       </View>
       <View style={s.yagmur}>
         <Text style={s.yagmurYazi}>
-          {d.islaklik == null ? 'Yağmur sensörü: –' : d.islaklik > 20 ? `Yağmur yağıyor (ıslaklık %${d.islaklik})` : 'Yağmur sensörü kuru'}
+          {d.islaklik == null ? 'Yağmur sensörü: –' : d.islaklik > 20 ? 'Yağmur yağıyor' : 'Yağmur sensörü kuru'}
         </Text>
         <Text style={s.yagmurYazi}>
           {ayar.sehir}, 12 saatte yağmur olasılığı: {yagmur == null ? 'alınamadı' : `%${yagmur}`}
@@ -166,7 +169,7 @@ function EvEkrani({ ev, ayar, yagmur }) {
       {baglanti === 'deneme' && (
         <View style={s.deneme}>
           <Text style={s.denemeYazi}>
-            Bu değerler gerçek değil. ESP32 hazır olunca Ayarlar’dan deneme modunu kapat.
+            Bu değerler gerçek değil. Arduino hazır olunca Ayarlar’dan deneme modunu kapat.
           </Text>
           <Dugme yazi="Hareket algıla" onPress={() => komut('hareket')} kapali={d.caliyor} />
         </View>
@@ -208,32 +211,11 @@ const Dugme = ({ yazi, ad, onPress, kapali }) => (
   </Pressable>
 );
 
-function Kamera({ adres, ayarlaraGit }) {
-  if (!adres)
-    return (
-      <View style={s.bos}>
-        <Text style={s.sayfaBaslik}>Kamera henüz bağlı değil</Text>
-        <Text style={s.aciklama}>
-          ESP32-CAM kurulunca canlı görüntü adresini Ayarlar’a yaz, görüntü burada açılır.
-        </Text>
-        <View style={{ marginHorizontal: 20 }}><Dugme yazi="Ayarlara git" onPress={ayarlaraGit} /></View>
-      </View>
-    );
-  const guvenli = adres.replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`);
-  return (
-    <WebView
-      style={{ backgroundColor: '#000' }} originWhitelist={['https://*']} javaScriptEnabled={false}
-      source={{
-        html: `<meta name="viewport" content="width=device-width"><body style="margin:0;background:#000;color:#fff;font:16px sans-serif;height:100vh;display:grid;place-items:center"><img src="${guvenli}" alt="Görüntü alınamadı" style="width:100%">`,
-      }}
-    />
-  );
-}
-
 function Ayarlar({ ayar, kaydet }) {
   const [a, setA] = useState(ayar);
   const [hata, setHata] = useState('');
   const [bekle, setBekle] = useState(false);
+  const [cihazlar, setCihazlar] = useState([]);
   const alan = (k, ad, ek) => (
     <View style={s.alan}>
       <Text style={s.alanAd}>{ad}</Text>
@@ -243,12 +225,20 @@ function Ayarlar({ ayar, kaydet }) {
       />
     </View>
   );
+  const cihazlariGetir = async () => {
+    setHata('');
+    try {
+      if (!(await izinIste())) return setHata('Telefonun ayarlarından bu uygulamaya “Yakındaki cihazlar” izni ver');
+      const l = await bluetooth.eslesenler();
+      setCihazlar(l);
+      if (!l.length) setHata('Eşleşmiş cihaz yok. Önce Bluetooth ayarlarından HC-05 ile eşleş');
+    } catch (e) {
+      setHata(e.code === 'KAPALI' ? 'Önce telefonun Bluetooth’unu aç' : 'Cihazlar alınamadı');
+    }
+  };
   const bas = async () => {
-    const y = { ...a };
-    for (const k of ['sunucu', 'port', 'kullanici', 'evKodu', 'kamera', 'sehir']) y[k] = y[k].trim();
-    y.sunucu = y.sunucu.replace(/^\w+:\/\//, '').replace(/[:/].*$/, '');
-    const h = ayarHatasi(y);
-    if (h) return setHata(h);
+    const y = { ...a, sehir: a.sehir.trim() };
+    if (!y.deneme && !y.cihazAdres) return setHata('Listeden HC-05’i seç');
     setHata('');
     if (y.sehir && y.sehir !== ayar.sehir) {
       setBekle(true);
@@ -270,27 +260,35 @@ function Ayarlar({ ayar, kaydet }) {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: R.zemin }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={s.form} keyboardShouldPersistTaps="handled">
         <Text style={s.sayfaBaslik}>Ayarlar</Text>
-        <Satir ad="Deneme modu" alt="ESP32 olmadan sanal evi kullan">
+        <Satir ad="Deneme modu" alt="Arduino olmadan sanal evi kullan">
           <Anahtar deger={a.deneme} ad="Deneme modu" degis={v => setA({ ...a, deneme: v })} />
         </Satir>
         {!a.deneme && (
           <>
-            <Text style={s.aciklama}>Bu bilgiler ESP32 kodundakilerle aynı olmalı.</Text>
-            {alan('sunucu', 'MQTT sunucusu', { inputMode: 'url' })}
-            {alan('port', 'Port (WebSocket)', { inputMode: 'numeric' })}
-            {alan('evKodu', 'Ev kodu')}
-            {alan('kullanici', 'Kullanıcı adı', { placeholder: 'Test sunucusunda boş kalır' })}
-            {alan('sifre', 'Şifre', { secureTextEntry: true })}
-            {/hivemq\.com$/i.test(a.sunucu.trim()) && (
-              <Text style={s.uyari}>
-                Bu sunucu herkese açık, yalnız test içindir. Ev kodunu bilen herkes evi kontrol edebilir. Gerçek
-                kullanımda şifreli HiveMQ Cloud hesabı kullan.
-              </Text>
-            )}
+            <Text style={s.aciklama}>
+              1. Bluetooth ayarlarında HC-05 ile eşleş (şifre 1234 veya 0000).{'\n'}2. Buraya dön, cihazları göster ve
+              HC-05’i seç.
+            </Text>
+            <View style={s.dugmeler}>
+              <Dugme yazi="Bluetooth ayarları" onPress={bluetooth.ayarlariAc} />
+              <Dugme yazi="Cihazları göster" onPress={cihazlariGetir} />
+            </View>
+            {!!a.cihazAdres && !cihazlar.length && <Text style={s.aciklama}>Seçili: {a.cihazAd}</Text>}
+            {cihazlar.map(c => {
+              const secili = c.adres === a.cihazAdres;
+              return (
+                <Pressable
+                  key={c.adres} accessibilityRole="radio" accessibilityState={{ checked: secili }}
+                  onPress={() => setA({ ...a, cihazAd: c.ad, cihazAdres: c.adres })}
+                  style={[s.cihaz, secili && s.cihazSecili]}>
+                  <Text style={[s.satirAd, secili && s.beyaz]}>{c.ad}</Text>
+                  <Text style={[s.satirAlt, secili && s.beyaz]}>{secili ? 'Seçildi, Kaydet’e bas' : c.adres}</Text>
+                </Pressable>
+              );
+            })}
           </>
         )}
         {alan('sehir', 'Şehir (yağmur olasılığı için)', { autoCapitalize: 'words' })}
-        {alan('kamera', 'Kamera adresi', { placeholder: 'https://…', inputMode: 'url' })}
         {!!hata && <Text style={s.hata} accessibilityLiveRegion="polite">{hata}</Text>}
         <View style={{ marginHorizontal: 20 }}><Dugme yazi={bekle ? 'Bekle…' : 'Kaydet'} onPress={bas} kapali={bekle} /></View>
       </ScrollView>
@@ -343,13 +341,14 @@ const s = StyleSheet.create({
   sekmeSecili: { borderTopColor: R.mavi },
   sekmeYazi: { fontSize: 16, color: R.soluk },
   sekmeYaziSecili: { color: R.mavi, fontWeight: '700' },
-  bos: { flex: 1, backgroundColor: R.zemin, justifyContent: 'center', alignItems: 'flex-start', gap: 14 },
   sayfaBaslik: { fontSize: 28, fontWeight: '700', color: R.yazi, marginHorizontal: 20 },
   aciklama: { fontSize: 15, lineHeight: 22, color: R.soluk, marginHorizontal: 20 },
+  dugmeler: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginHorizontal: 20 },
+  cihaz: { marginHorizontal: 20, padding: 14, borderRadius: 8, backgroundColor: R.acikMavi },
+  cihazSecili: { backgroundColor: R.mavi },
   form: { paddingVertical: 20, gap: 14, paddingBottom: 40 },
   alan: { marginHorizontal: 20, gap: 6 },
   alanAd: { fontSize: 15, fontWeight: '600', color: R.yazi },
   girdi: { borderWidth: 1, borderColor: '#7E929C', borderRadius: 8, minHeight: 48, paddingHorizontal: 12, fontSize: 16, color: R.yazi },
-  uyari: { marginHorizontal: 20, padding: 14, backgroundColor: '#FFF1C2', borderRadius: 8, fontSize: 15, lineHeight: 21, color: R.yazi },
   hata: { marginHorizontal: 20, color: R.alarm, fontSize: 15, fontWeight: '600' },
 });

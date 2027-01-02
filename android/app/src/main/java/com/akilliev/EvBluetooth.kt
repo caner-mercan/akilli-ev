@@ -24,12 +24,13 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
-/** HC-05 ile Bluetooth seri bağlantısı. Satır satır okur, JavaScript'e olay olarak yollar. */
+/** HC-05 veya HC-06 ile Bluetooth seri bağlantısı. Satır satır okur, JavaScript'e olay olarak yollar. */
 @SuppressLint("MissingPermission") // İzin her işlemden önce izinVar() ile bakılır
 class EvBluetooth(private val baglam: ReactApplicationContext) : ReactContextBaseJavaModule(baglam) {
 
   private val yazici = Executors.newSingleThreadExecutor()
   @Volatile private var soket: BluetoothSocket? = null
+  @Volatile private var sonDeneme: Any? = null
 
   override fun getName(): String = AD
 
@@ -73,32 +74,38 @@ class EvBluetooth(private val baglam: ReactApplicationContext) : ReactContextBas
   @ReactMethod
   fun baglan(adres: String, sonuc: Promise) {
     val a = hazirAdaptor(sonuc) ?: return
-    val yeni =
-        try {
-          a.getRemoteDevice(adres).createRfcommSocketToServiceRecord(SERI_PORT)
-        } catch (e: Exception) {
-          sonuc.reject("BAGLANTI", e.message)
-          return
-        }
+    val deneme = Any()
+    sonDeneme = deneme
     val eski = soket
-    soket = yeni
+    soket = null
     kapatSoket(eski)
     Thread {
-          try {
-            yeni.connect()
-          } catch (e: Exception) {
-            kapatSoket(yeni)
-            if (soket === yeni) soket = null
-            sonuc.reject("BAGLANTI", e.message)
-            return@Thread
+          var hata: String? = null
+          // Önce güvenli bağlantı, olmazsa eşleşme anahtarı istemeyen bağlantı (bazı HC-06'lar)
+          for (guvenli in listOf(true, false)) {
+            if (sonDeneme !== deneme) break
+            var s: BluetoothSocket? = null
+            try {
+              val cihaz = a.getRemoteDevice(adres)
+              s =
+                  if (guvenli) cihaz.createRfcommSocketToServiceRecord(SERI_PORT)
+                  else cihaz.createInsecureRfcommSocketToServiceRecord(SERI_PORT)
+              soket = s
+              s.connect()
+              if (sonDeneme !== deneme) {
+                kapatSoket(s)
+                break
+              }
+              sonuc.resolve(null)
+              satirlariOku(s)
+              return@Thread
+            } catch (e: Exception) {
+              hata = e.message
+              kapatSoket(s)
+              if (soket === s) soket = null
+            }
           }
-          if (soket !== yeni) { // Beklerken kapatıldı
-            kapatSoket(yeni)
-            sonuc.reject("BAGLANTI", "İptal edildi")
-            return@Thread
-          }
-          sonuc.resolve(null)
-          satirlariOku(yeni)
+          sonuc.reject("BAGLANTI", hata ?: "İptal edildi")
         }
         .start()
   }
@@ -149,6 +156,7 @@ class EvBluetooth(private val baglam: ReactApplicationContext) : ReactContextBas
 
   @ReactMethod
   fun kapat() {
+    sonDeneme = null
     val s = soket
     soket = null
     kapatSoket(s)

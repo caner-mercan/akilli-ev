@@ -1,5 +1,5 @@
 /*
-  AKILLI EV KONTROL SISTEMI - ARDUINO UNO (HC-05 Bluetooth ile)
+  AKILLI EV KONTROL SISTEMI - ARDUINO UNO (HC-05 veya HC-06 Bluetooth ile)
 
   Gerekli kutuphaneler (Tools > Manage Libraries):
     - DHT sensor library (Adafruit) + Adafruit Unified Sensor
@@ -8,18 +8,20 @@
 
   Baglantilar:
     PIR OUT                -> D2
-    Salon LED (330 ohm)    -> D3
+    LED (330 ohm)          -> D3   (led ac / led kapat ile)
     DHT11 DATA             -> D4   (4 bacakli DHT11'de DATA ile 5V arasina 10k)
-    Fan (motor surucu)     -> D5   (L9110S: IA=D5, IB=GND / L298N: IN1=D5, IN2=GND)
+    Fan (servo karti)      -> D5   (turuncu D5, kirmizi 5V, kahverengi GND)
     Servo sinyal (turuncu) -> D6
     HC-SR04 Trig / Echo    -> D7 / D8
     Buzzer +               -> D9
-    HC-05 TXD              -> D10
-    HC-05 RXD              -> D11  (gerilim bolucu ile: D11 - 330 - RXD - 330 - 330 - GND)
-    Hol LED (330 ohm)      -> D12
-    Giris LED (330 ohm)    -> D13
+    HC-05/06 TXD             -> D10
+    HC-05/06 RXD             -> D11  (gerilim bolucu ile: D11 - 330 - RXD - 330 - 330 - GND)
+    Ek LED (330 ohm)       -> D13  (istege bagli)
     Yagmur sensoru S       -> A0
     LCD SDA / SCL          -> A4 / A5
+    Radar servosu (turuncu)-> A1
+    Radar HC-SR04 Trig/Echo-> A2 / A3
+    Radar LED (330 ohm)    -> D12
 
   Servo ve motor surucu AYRI 5V kaynaktan beslenir. Butun GND'ler birlesik olmali.
 
@@ -28,6 +30,8 @@
     kapi ac     kapi kapat
     fan ac      fan kapat     fan oto
     alarm kur   alarm kapat
+    buzzer ac   buzzer kapat
+    radar ac    radar kapat   radar izle (acilari yazar, tekrar yazinca durur)
     durum
 */
 
@@ -48,11 +52,15 @@ const byte PIN_ECHO = 8;
 const byte PIN_BUZZER = 9;
 const byte PIN_BT_RX = 10;                     // HC-05 TXD buraya
 const byte PIN_BT_TX = 11;                     // HC-05 RXD buraya (gerilim bolucu ile)
-const byte PIN_LED_HOL = 12;
+const byte PIN_RADAR_LED = 12;
 const byte PIN_LED_GIRIS = 13;
 const byte PIN_YAGMUR = A0;
+const byte PIN_RADAR_SERVO = A1;
+const byte PIN_RADAR_TRIG = A2;
+const byte PIN_RADAR_ECHO = A3;
 
 // ---------- Ayarlar (buradan degistirebilirsin) ----------
+const bool LED_SADECE_ALARM = false;           // true: LED yalniz alarmda yanar, false: led ac/kapat ile
 const byte KAPI_KAPALI_ACI = 0;
 const byte KAPI_ACIK_ACI = 90;
 const int KAPI_MESAFE_CM = 25;                 // Bundan yakinsa kapi acilir
@@ -60,15 +68,26 @@ const unsigned long KAPI_ACIK_MS = 5000;       // Son algilamadan sonra acik kal
 const unsigned long SERVO_DONUS_MS = 700;      // Bu surede doner, sonra titremesin diye birakilir
 const int ALARM_SURE_SN = 30;                  // Geri sayim suresi
 const unsigned long PIR_ISINMA_MS = 60000;     // PIR acilista 1 dakika isinir
+const bool FAN_SERVO_KARTI = true;             // Role, transistor veya motor surucu takarsan false yap
+const byte FAN_YON = 180;                      // Fan donmezse veya ters donerse 0 yap
 const float FAN_AC_SICAKLIK = 28.0;
 const float FAN_KAPAT_SICAKLIK = 26.0;
 const float FAN_AC_NEM = 70.0;
 const float FAN_KAPAT_NEM = 65.0;
 const int YAGMUR_ISLAK = 600;                  // Sensor tam islakken okunan A0 degeri
 
+const bool RADAR_VAR = true;                   // Radar takili degilse false yap
+const byte RADAR_ACI_MIN = 15;
+const byte RADAR_ACI_MAX = 165;
+const byte RADAR_ADIM = 3;                     // Her adimda kac derece doner
+const unsigned long RADAR_ADIM_MS = 60;
+const int RADAR_MENZIL_CM = 30;                // Bundan yakindaki seye kilitlenir
+
 // ---------- Nesneler ----------
 SoftwareSerial bluetooth(PIN_BT_RX, PIN_BT_TX);
 Servo kapiServo;
+Servo fanServo;                                // Sokulmus servonun karti fan motorunu surer
+Servo radarServo;
 DHT dht(PIN_DHT, DHT11);
 LiquidCrystal_I2C* lcd = NULL;                 // Adresi acilista bulunur
 
@@ -85,6 +104,17 @@ float nem = NAN;
 byte yagmurYuzde = 0;
 byte yakinSayaci = 0;
 byte ekranSayfa = 0;
+bool radarAcik = RADAR_VAR;
+bool radarIzle = false;
+bool radarHedef = false;
+byte radarAci = 90;
+byte radarSayac = 0;                           // Ust uste kac olcum gordu
+byte radarBos = 0;                             // Ust uste kac olcum goremedi
+int8_t radarYon = 1;
+int radarCm = -1;
+unsigned long sonRadar = 0;
+unsigned long radarYayinZamani = 0;            // Uygulamada radar ekrani acikken yenilenir
+bool radarYayin = false;
 unsigned long kapiAcilmaZamani = 0;
 unsigned long servoZamani = 0;
 unsigned long alarmBaslangic = 0;
@@ -132,14 +162,21 @@ void lcdSatir(byte satir, const char* yazi) {
 void ledAyarla(bool ac) {
   ledAcik = ac;
   digitalWrite(PIN_LED_SALON, ac);
-  digitalWrite(PIN_LED_HOL, ac);
   digitalWrite(PIN_LED_GIRIS, ac);
 }
 
 // ---------- Fan ----------
 void fanAyarla(bool ac) {
   fanAcik = ac;
-  digitalWrite(PIN_FAN, ac);
+  if (!FAN_SERVO_KARTI) {
+    digitalWrite(PIN_FAN, ac);
+  } else if (ac) {
+    fanServo.write(FAN_YON);
+    if (!fanServo.attached()) fanServo.attach(PIN_FAN);
+  } else {
+    fanServo.detach();                         // Sinyal kesilince motor durur
+    digitalWrite(PIN_FAN, LOW);
+  }
 }
 
 void fanOtomatikKontrol() {
@@ -172,13 +209,13 @@ bool kapiAc() {
   return true;
 }
 
-int mesafeOku() {
-  digitalWrite(PIN_TRIG, LOW);
+int mesafeOku(byte trig, byte echo, unsigned int bekle) {
+  digitalWrite(trig, LOW);
   delayMicroseconds(2);
-  digitalWrite(PIN_TRIG, HIGH);
+  digitalWrite(trig, HIGH);
   delayMicroseconds(10);
-  digitalWrite(PIN_TRIG, LOW);
-  unsigned long sure = pulseIn(PIN_ECHO, HIGH, 12000);   // Yaklasik 2 metreye kadar
+  digitalWrite(trig, LOW);
+  unsigned long sure = pulseIn(echo, HIGH, bekle);
   if (sure == 0) return -1;                    // Yanki yok
   return sure / 58;
 }
@@ -186,7 +223,7 @@ int mesafeOku() {
 void kapiKontrol() {
   if (millis() - sonMesafe >= 100) {
     sonMesafe = millis();
-    int cm = mesafeOku();
+    int cm = mesafeOku(PIN_TRIG, PIN_ECHO, 12000);     // Yaklasik 2 metreye kadar
     if (cm >= 0 && cm < KAPI_MESAFE_CM) {
       if (yakinSayaci < 2) yakinSayaci++;
     } else yakinSayaci = 0;
@@ -194,6 +231,107 @@ void kapiKontrol() {
   }
   if (kapiAcik && millis() - kapiAcilmaZamani >= KAPI_ACIK_MS) kapiKapat();
   if (kapiServo.attached() && millis() - servoZamani >= SERVO_DONUS_MS) kapiServo.detach();
+}
+
+// ---------- Radar ----------
+// DHT okumasi ve Bluetooth gonderimi servoyu titretir, o sirada sinyal kesilir
+void radarDurdur() {
+  if (!radarServo.attached()) return;
+  while (digitalRead(PIN_RADAR_SERVO) == HIGH) {}   // Darbe yarida kesilmesin
+  radarServo.detach();
+}
+
+void radarBaslat() {
+  if (!radarAcik) return;
+  radarServo.write(radarAci);
+  if (!radarServo.attached()) radarServo.attach(PIN_RADAR_SERVO, 500, 2400);
+}
+
+void radarAyarla(bool ac) {
+  radarAcik = ac;
+  radarHedef = false;
+  radarSayac = radarBos = 0;
+  radarAci = 90;
+  digitalWrite(PIN_RADAR_LED, LOW);
+  if (ac) radarBaslat();
+  else radarDurdur();
+}
+
+// Uygulamaya 3 olcumu bir satirda yollar: R,aci,cm,aci,cm,aci,cm
+void radarYayinla(int cm) {
+  static char satir[28];
+  static byte adet = 0;
+  if (!radarYayin) { adet = 0; return; }
+  if (adet == 0) strcpy(satir, "R");
+  byte u = strlen(satir);
+  snprintf(satir + u, sizeof(satir) - u, ",%d,%d", radarAci, cm);
+  if (++adet < 3) return;
+  adet = 0;
+  if (kapiServo.attached()) return;
+  radarDurdur();
+  bluetooth.println(satir);
+  radarBaslat();
+}
+
+void radarKontrol() {
+  if (radarYayin && millis() - radarYayinZamani > 40000) radarYayin = false;
+  if (radarYayin && !radarAcik && !kapiServo.attached() && millis() - sonRadar >= 1000) {
+    sonRadar = millis();
+    bluetooth.println(F("R,kapali"));
+  }
+  if (!radarAcik || alarmCaliyor) return;      // Alarmda oldugu yerde durur
+  if (millis() - sonRadar < RADAR_ADIM_MS) return;
+  if (millis() - sonMesafe < 30) return;       // Kapi sensorunun sesiyle karismasin
+  sonRadar = millis();
+
+  radarCm = mesafeOku(PIN_RADAR_TRIG, PIN_RADAR_ECHO, 6000);
+  bool gordu = radarCm > 2 && radarCm <= RADAR_MENZIL_CM;
+  if (radarIzle) {
+    Serial.print(F("R,"));
+    Serial.print(radarAci);
+    Serial.print(',');
+    Serial.println(gordu ? radarCm : 0);
+  }
+  radarYayinla(gordu ? radarCm : 0);
+  if (gordu) {
+    radarBos = 0;
+    if (radarSayac < 2) radarSayac++;
+    if (radarSayac == 2 && !radarHedef) {
+      radarHedef = true;
+      digitalWrite(PIN_RADAR_LED, HIGH);
+      Serial.print(F("RADAR: hedef "));
+      Serial.print(radarCm);
+      Serial.print(F(" cm, aci "));
+      Serial.println(radarAci);
+    }
+    return;                                    // Hedefin karsisinda bekle
+  }
+  radarSayac = 0;
+  if (radarHedef) {
+    if (++radarBos < 8) return;                // Hedef gercekten gitti mi
+    radarHedef = false;
+    radarBos = 0;
+    digitalWrite(PIN_RADAR_LED, LOW);
+    Serial.println(F("RADAR: temiz, taramaya devam"));
+  }
+  int yeni = radarAci + radarYon * RADAR_ADIM;
+  if (yeni >= RADAR_ACI_MAX || yeni <= RADAR_ACI_MIN) radarYon = -radarYon;
+  radarAci = constrain(yeni, RADAR_ACI_MIN, RADAR_ACI_MAX);
+  radarServo.write(radarAci);
+}
+
+// ---------- Buzzer ----------
+bool sesAcik = false;
+
+void sesAyarla(bool ac) {
+  if (ac == sesAcik) return;
+  sesAcik = ac;
+  if (ac) {
+    tone(PIN_BUZZER, 2000);                    // Aktif ve pasif buzzer ile calisir
+  } else {
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+  }
 }
 
 // ---------- Alarm ----------
@@ -205,14 +343,15 @@ int alarmKalanSn() {
 void alarmBaslat() {
   alarmCaliyor = true;
   alarmBaslangic = millis();
+  if (LED_SADECE_ALARM) ledAyarla(true);
   kapiKapat();
   Serial.println(F("ALARM: hareket algilandi, kapi kilitlendi"));
 }
 
 void alarmBitir() {
   alarmCaliyor = false;
-  noTone(PIN_BUZZER);
-  digitalWrite(PIN_BUZZER, LOW);
+  if (LED_SADECE_ALARM) ledAyarla(false);
+  sesAyarla(false);
   Serial.println(F("Alarm bitti, kapi normale dondu"));
 }
 
@@ -227,13 +366,7 @@ void alarmKontrol() {
     if (alarmKalanSn() == 0) {
       alarmBitir();
     } else {
-      static bool oncekiSes = false;
-      bool ses = ((millis() - alarmBaslangic) / 250) % 2 == 0;
-      if (ses != oncekiSes) {
-        if (ses) tone(PIN_BUZZER, 2000);       // Aktif ve pasif buzzer ile calisir
-        else noTone(PIN_BUZZER);
-      }
-      oncekiSes = ses;
+      sesAyarla(((millis() - alarmBaslangic) / 250) % 2 == 0);
     }
   }
 }
@@ -243,8 +376,10 @@ void sensorleriOku() {
   // Servo donerken okunmaz: DHT okumasi servoyu titretir
   if (millis() - sonDht >= 2500 && !kapiServo.attached()) {
     sonDht = millis();
+    radarDurdur();
     sicaklik = dht.readTemperature();
     nem = dht.readHumidity();
+    radarBaslat();
   }
   if (millis() - sonYagmur >= 500) {
     sonYagmur = millis();
@@ -262,6 +397,12 @@ void ekranGuncelle() {
   if (alarmCaliyor) {
     lcdSatir(0, "!! ALARM !!");
     snprintf(s, sizeof(s), "Kilitli: %d sn", alarmKalanSn());
+    lcdSatir(1, s);
+    return;
+  }
+  if (radarHedef) {
+    lcdSatir(0, "RADAR: HEDEF VAR");
+    snprintf(s, sizeof(s), "%d cm  Aci: %d", radarCm > 0 ? radarCm : 0, radarAci);
     lcdSatir(1, s);
     return;
   }
@@ -314,15 +455,19 @@ void durumGonder() {
   if (strcmp(j, sonDurum) == 0 && millis() - sonDurumGonderim < 2000) return;
   strcpy(sonDurum, j);
   sonDurumGonderim = millis();
+  radarDurdur();
   bluetooth.println(j);
+  radarBaslat();
 }
 
 // ---------- Komutlar ----------
 // Telefona once cevap yazilir, sonra is yapilir. Cevap gelmezse telefon komutu tekrarlar.
 void tamam(const char* k, bool telefondan) {
   if (telefondan) {
+    radarDurdur();
     bluetooth.print(F("T,"));
     bluetooth.println(k);
+    radarBaslat();
   }
   Serial.print(F("Tamam: "));
   Serial.println(k);
@@ -337,7 +482,11 @@ void komutIsle(char* k, bool telefondan) {
     Serial.println(F("REDDEDILDI: alarm caliyor, kapi kilitli"));
     return;
   }
-  if (!strcmp(k, "led ac")) { tamam(k, telefondan); ledAyarla(true); }
+  if (LED_SADECE_ALARM && !strncmp(k, "led ", 4)) {
+    tamam(k, telefondan);
+    Serial.println(F("LED su an sadece alarmda yaniyor"));
+  }
+  else if (!strcmp(k, "led ac")) { tamam(k, telefondan); ledAyarla(true); }
   else if (!strcmp(k, "led kapat")) { tamam(k, telefondan); ledAyarla(false); }
   else if (!strcmp(k, "kapi ac")) { tamam(k, telefondan); kapiAc(); }
   else if (!strcmp(k, "kapi kapat")) { tamam(k, telefondan); kapiKapat(); }
@@ -350,6 +499,18 @@ void komutIsle(char* k, bool telefondan) {
     alarmKurulu = false;
     if (alarmCaliyor) alarmBitir();
   }
+  else if (!strcmp(k, "buzzer ac")) { tamam(k, telefondan); sesAyarla(true); }
+  else if (!strcmp(k, "buzzer kapat")) {
+    tamam(k, telefondan);
+    if (alarmCaliyor) Serial.println(F("Alarm caliyor, susturmak icin: alarm kapat"));
+    else sesAyarla(false);
+  }
+  else if (!strcmp(k, "radar ac")) { tamam(k, telefondan); radarAyarla(true); }
+  else if (!strcmp(k, "radar kapat")) { tamam(k, telefondan); radarAyarla(false); }
+  else if (!strcmp(k, "radar yayin")) {        // Uygulama radar ekrani acikken yollar
+    if (telefondan) { radarDurdur(); bluetooth.println(F("T,radar yayin")); radarBaslat(); radarYayin = true; radarYayinZamani = millis(); }
+  }
+  else if (!strcmp(k, "radar izle")) { tamam(k, telefondan); radarIzle = !radarIzle; }
   else if (!strcmp(k, "durum")) {
     char j[44];
     durumSatiri(j, sizeof(j));
@@ -378,10 +539,12 @@ void satirOku(Stream& kaynak, char* satir, byte& uzunluk, bool telefondan) {
 // ---------- Kurulum ----------
 void setup() {
   Serial.begin(9600);
-  bluetooth.begin(9600);                       // HC-05'in fabrika hizi
+  bluetooth.begin(9600);                       // HC-05 ve HC-06'nin fabrika hizi
 
   pinMode(PIN_LED_SALON, OUTPUT);
-  pinMode(PIN_LED_HOL, OUTPUT);
+  pinMode(PIN_RADAR_LED, OUTPUT);
+  pinMode(PIN_RADAR_TRIG, OUTPUT);
+  pinMode(PIN_RADAR_ECHO, INPUT);
   pinMode(PIN_LED_GIRIS, OUTPUT);
   pinMode(PIN_FAN, OUTPUT);
   pinMode(PIN_BUZZER, OUTPUT);
@@ -391,6 +554,8 @@ void setup() {
   ledAyarla(false);
   fanAyarla(false);
   servoDondur(KAPI_KAPALI_ACI);
+
+  radarAyarla(RADAR_VAR);
 
   dht.begin();
   lcdBaslat();
@@ -407,6 +572,7 @@ void loop() {
   sensorleriOku();
   alarmKontrol();
   kapiKontrol();
+  radarKontrol();
   fanOtomatikKontrol();
   ekranGuncelle();
   durumGonder();

@@ -29,5 +29,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk AkilliEvArduino.apk
-          gh release create "arduino-v${{ github.run_number }}" AkilliEvArduino.apk --target "${{ github.sha }}" --latest=false --title "Akıllı Ev Arduino ${{ github.run_number }}" --notes "Arduino + HC-05 sürümü. AkilliEvArduino.apk dosyasını telefona indirip kur."
+          # Eski ve yeni kurulum programlarının hepsi kabul etsin diye v1, v2 ve v3 ile imzala
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" sign --ks android/app/debug.keystore --ks-pass pass:android --key-pass pass:android --min-sdk-version 23 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out AkilliEvArduino.apk android/app/build/outputs/apk/release/app-release.apk
+          gh release create "arduino-v${{ github.run_number }}" AkilliEvArduino.apk --target "${{ github.sha }}" --latest=false --title "Akıllı Ev Arduino ${{ github.run_number }}" --notes "Arduino sürümü, HC-05 ve HC-06 ile çalışır. Radar ekranı eklendi. AkilliEvArduino.apk dosyasını telefona indirip kur."

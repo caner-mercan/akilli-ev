@@ -1,4 +1,4 @@
-// HC-05 bağlantısı: kendiliğinden bağlanır, koparsa yeniden dener, komutu onay gelene kadar tekrarlar.
+// HC-05 / HC-06 bağlantısı: kendiliğinden bağlanır, koparsa yeniden dener, komutu onay gelene kadar tekrarlar.
 
 export const ONAY_SURESI = 700;
 export const DENEME_SAYISI = 4;
@@ -27,13 +27,21 @@ export function satirCoz(satir) {
   };
 }
 
+// "R,96,0,99,20,102,21" -> [[96, 0], [99, 20], [102, 21]]. Bozuk satırda null döner.
+export function radarCoz(satir) {
+  if (!/^R(,\d{1,3},\d{1,3}){3}$/.test(satir)) return null;
+  const p = satir.split(',').slice(1).map(Number);
+  const l = [[p[0], p[1]], [p[2], p[3]], [p[4], p[5]]];
+  return l.every(([a, cm]) => a <= 180 && cm <= 100) ? l : null;
+}
+
 const SEBEP = { IZIN: 'izin-yok', KAPALI: 'bluetooth-kapali', YOK: 'bluetooth-yok' };
 
 /**
  * bt: { baglan(adres), yaz(metin), kapat(), dinle(satir, koptu) -> birak() }
- * durumBildir(durum), baglantiBildir(ad), mesajBildir(yazi)
+ * durumBildir(durum), radarBildir(olcumler veya kapalıysa null), baglantiBildir(ad), mesajBildir(yazi)
  */
-export function evBaglantisi({ bt, adres, durumBildir, baglantiBildir, mesajBildir }) {
+export function evBaglantisi({ bt, adres, durumBildir, radarBildir, baglantiBildir, mesajBildir }) {
   let bitti = false;
   let bagli = false;
   let yenidenZaman, sessizZaman, onayZaman;
@@ -80,7 +88,7 @@ export function evBaglantisi({ bt, adres, durumBildir, baglantiBildir, mesajBild
 
   const yolla = () => {
     if (bekleyen.kalan-- <= 0) {
-      mesajBildir('Komut Arduino’ya ulaşmadı, tekrar dene');
+      if (bekleyen.komut !== 'radar yayin') mesajBildir('Komut Arduino’ya ulaşmadı, tekrar dene');
       return siradaki();
     }
     // Baştaki satır sonu, yarım kalmış bozuk satırı temizler
@@ -100,6 +108,11 @@ export function evBaglantisi({ bt, adres, durumBildir, baglantiBildir, mesajBild
           mesajBildir('Alarm çalıyor, kapı kilitli');
           siradaki();
         }
+        return;
+      }
+      if (satir[0] === 'R') {
+        const o = radarCoz(satir);
+        if (o || satir === 'R,kapali') radarBildir?.(o);
         return;
       }
       const d = satirCoz(satir);

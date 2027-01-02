@@ -84,6 +84,7 @@ export function useEv(ayar, mesajGoster) {
   const [durum, setDurum] = useState(BOS_DURUM);
   const [baglanti, setBaglanti] = useState('baglaniyor');
   const gercek = useRef(null);
+  const radarDinleyen = useRef(null);
   const sanal = useRef(SANAL_EV);
   const goster = useRef(mesajGoster);
   goster.current = mesajGoster;
@@ -111,6 +112,7 @@ export function useEv(ayar, mesajGoster) {
       bt: bluetooth,
       adres: cihazAdres,
       durumBildir: setDurum,
+      radarBildir: o => radarDinleyen.current?.(o),
       baglantiBildir: b => {
         setBaglanti(b);
         // Bağlantı yokken eski alarm ekranda ve titreşimde kalmasın
@@ -137,5 +139,12 @@ export function useEv(ayar, mesajGoster) {
     [deneme],
   );
 
-  return { durum, baglanti, komut, hazir: baglanti === 'deneme' || baglanti === 'bagli' };
+  const radarDinle = useCallback(f => {
+    radarDinleyen.current = f;
+    return () => {
+      radarDinleyen.current = null;
+    };
+  }, []);
+
+  return { durum, baglanti, komut, radarDinle, hazir: baglanti === 'deneme' || baglanti === 'bagli' };
 }

@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import EvResmi from './src/EvResmi';
+import Radar from './src/Radar';
 import { ayarOku, ayarYaz, sehirBul, yagmurOlasiligi } from './src/ayar';
 import { bluetooth, izinIste } from './src/bluetooth';
 import { useEv } from './src/ev';
@@ -12,11 +13,11 @@ import { R } from './src/tema';
 
 const BAGLANTI = {
   deneme: 'Deneme modu: sanal ev',
-  secilmedi: 'HC-05 seçilmedi, Ayarlar’dan seç',
-  baglaniyor: 'HC-05’e bağlanıyor…',
+  secilmedi: 'Bluetooth modülü seçilmedi, Ayarlar’dan seç',
+  baglaniyor: 'Bluetooth modülüne bağlanıyor…',
   bagli: 'Eve bağlı',
-  'veri-yok': 'HC-05 bağlı ama Arduino’dan veri gelmiyor. TX/RX kablolarına bak',
-  kopuk: 'HC-05’e bağlanılamadı, tekrar deneniyor',
+  'veri-yok': 'Modül bağlı ama Arduino’dan veri gelmiyor. TX/RX kablolarına bak',
+  kopuk: 'Modüle bağlanılamadı, tekrar deneniyor',
   'izin-yok': 'Bluetooth izni yok, Ayarlar’dan izin ver',
   'bluetooth-kapali': 'Telefonun Bluetooth’u kapalı',
   'bluetooth-yok': 'Bu telefonda Bluetooth yok',
@@ -29,8 +30,7 @@ export default function App() {
   }, []);
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" />
-      {ayar && <Ana ayar={ayar} setAyar={setAyar} />}
+            {ayar && <Ana ayar={ayar} setAyar={setAyar} />}
     </SafeAreaProvider>
   );
 }
@@ -69,9 +69,10 @@ function Ana({ ayar, setAyar }) {
     };
   }, [ayar.enlem, ayar.boylam]);
 
-  const ustRenk = durum.caliyor ? R.alarm : sekme === 'ev' ? R.gok : R.zemin;
+  const ustRenk = durum.caliyor ? R.alarm : sekme === 'ev' ? R.gok : sekme === 'radar' ? '#07130B' : R.zemin;
   return (
     <View style={[s.kok, { paddingTop: bosluk.top, backgroundColor: ustRenk }]}>
+      <StatusBar barStyle={durum.caliyor || sekme === 'radar' ? 'light-content' : 'dark-content'} />
       {durum.caliyor && (
         <View style={s.alarmSerit} accessibilityLiveRegion="assertive">
           <Text style={s.alarmYazi}>Alarm! Kapı {durum.kalan} sn kilitli</Text>
@@ -84,6 +85,7 @@ function Ana({ ayar, setAyar }) {
       )}
       <View style={s.icerik}>
         {sekme === 'ev' && <EvEkrani ev={ev} ayar={ayar} yagmur={yagmur} />}
+        {sekme === 'radar' && <Radar ev={ev} />}
         {sekme === 'ayar' && (
           <Ayarlar
             ayar={ayar}
@@ -102,7 +104,7 @@ function Ana({ ayar, setAyar }) {
         </View>
       )}
       <View style={[s.sekmeler, { paddingBottom: bosluk.bottom }]}>
-        {[['ev', 'Ev'], ['ayar', 'Ayarlar']].map(([k, ad]) => (
+        {[['ev', 'Ev'], ['radar', 'Radar'], ['ayar', 'Ayarlar']].map(([k, ad]) => (
           <Pressable
             key={k} style={[s.sekme, sekme === k && s.sekmeSecili]} onPress={() => setSekme(k)}
             accessibilityRole="tab" accessibilityState={{ selected: sekme === k }}>
@@ -211,6 +213,10 @@ const Dugme = ({ yazi, ad, onPress, kapali }) => (
   </Pressable>
 );
 
+// Bluetooth modülleri listenin başında dursun, kulaklık gibi cihazlar sonda kalsın
+const MODUL = /^(hc-?0|linvor|jdy|bt-?0|spp)/i;
+const modulleriOneAl = l => [...l].sort((a, b) => MODUL.test(b.ad) - MODUL.test(a.ad));
+
 function Ayarlar({ ayar, kaydet }) {
   const [a, setA] = useState(ayar);
   const [hata, setHata] = useState('');
@@ -230,15 +236,15 @@ function Ayarlar({ ayar, kaydet }) {
     try {
       if (!(await izinIste())) return setHata('Telefonun ayarlarından bu uygulamaya “Yakındaki cihazlar” izni ver');
       const l = await bluetooth.eslesenler();
-      setCihazlar(l);
-      if (!l.length) setHata('Eşleşmiş cihaz yok. Önce Bluetooth ayarlarından HC-05 ile eşleş');
+      setCihazlar(modulleriOneAl(l));
+      if (!l.length) setHata('Eşleşmiş cihaz yok. Önce Bluetooth ayarlarından HC-05 veya HC-06 ile eşleş');
     } catch (e) {
       setHata(e.code === 'KAPALI' ? 'Önce telefonun Bluetooth’unu aç' : 'Cihazlar alınamadı');
     }
   };
   const bas = async () => {
     const y = { ...a, sehir: a.sehir.trim() };
-    if (!y.deneme && !y.cihazAdres) return setHata('Listeden HC-05’i seç');
+    if (!y.deneme && !y.cihazAdres) return setHata('Listeden HC-05 veya HC-06’yı seç');
     setHata('');
     if (y.sehir && y.sehir !== ayar.sehir) {
       setBekle(true);
@@ -266,8 +272,8 @@ function Ayarlar({ ayar, kaydet }) {
         {!a.deneme && (
           <>
             <Text style={s.aciklama}>
-              1. Bluetooth ayarlarında HC-05 ile eşleş (şifre 1234 veya 0000).{'\n'}2. Buraya dön, cihazları göster ve
-              HC-05’i seç.
+              1. Bluetooth ayarlarında HC-05 veya HC-06 ile eşleş (şifre 1234 veya 0000).{'\n'}2. Buraya dön, cihazları göster ve
+              modülünü seç.
             </Text>
             <View style={s.dugmeler}>
               <Dugme yazi="Bluetooth ayarları" onPress={bluetooth.ayarlariAc} />
